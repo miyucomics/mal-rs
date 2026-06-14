@@ -62,6 +62,7 @@ fn eval_step(input: Atom, env: &EnvRef) -> Result<Step, String> {
                     params,
                     body,
                     env: closed_env,
+                    is_macro: _,
                 } => Ok(Step::Thunk(
                     *body,
                     Env::new_with_binds(Some(Rc::clone(&closed_env)), &params, &args),
@@ -184,6 +185,7 @@ fn special_fn(atoms: &[Atom], env: &EnvRef) -> Result<Step, String> {
         params,
         body: Box::new(body),
         env: Rc::clone(env),
+        is_macro: false,
     }))
 }
 
