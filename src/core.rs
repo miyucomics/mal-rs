@@ -20,9 +20,9 @@ macro_rules! two_int_op {
 }
 
 macro_rules! is_type_op {
-    ($($ps:pat),*) => {{
-        |atoms: &[Atom]| { Ok(Atom::Bool(match atoms[0] { $($ps => true,)* _ => false})) }
-    }};
+    ($($ps:pat),*) => {
+        |atoms: &[Atom]| Ok(Atom::Bool(atoms.first().is_some_and(|a| matches!(a, $($ps)|*))))
+    };
 }
 
 fn func(f: fn(&[Atom]) -> Result<Atom, String>) -> Atom {
@@ -34,7 +34,16 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
     lib.push(("+", two_int_op!("+", |a, b| Atom::Int(a + b))));
     lib.push(("-", two_int_op!("-", |a, b| Atom::Int(a - b))));
     lib.push(("*", two_int_op!("*", |a, b| Atom::Int(a * b))));
-    lib.push(("/", two_int_op!("/", |a, b| Atom::Int(a / b))));
+    lib.push((
+        "/",
+        func(|args| match args {
+            [Atom::Int(a), Atom::Int(b)] => a
+                .checked_div(*b)
+                .map(Atom::Int)
+                .ok_or_else(|| "division by zero or overflow".to_string()),
+            _ => Err("improper arguments for '/'".to_string()),
+        }),
+    ));
 
     lib.push(("list", func(|atoms| Ok(Atom::List(Rc::from(atoms))))));
     lib.push(("list?", func(is_type_op!(Atom::List(_)))));
@@ -148,7 +157,7 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
     lib.push((
         "atom",
         func(|atoms| {
-            let captured = atoms.first().ok_or("= needs two atoms")?;
+            let captured = atoms.first().ok_or("atom needs a value")?;
             Ok(Atom::Atom(Rc::new(RefCell::new(captured.clone()))))
         }),
     ));
@@ -202,7 +211,7 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
                     continue;
                 }
 
-                return Err("cons can only take lists".to_string());
+                return Err("concat can only take lists".to_string());
             }
             Ok(Atom::List(Rc::from(new)))
         }),
@@ -213,6 +222,56 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
         func(|atoms| match atoms.first() {
             Some(Atom::List(inner) | Atom::Vector(inner)) => Ok(Atom::Vector(inner.clone())),
             Some(_) | None => Err("vec needs an argument".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "first",
+        func(|atoms| {
+            Ok(match atoms.first() {
+                Some(Atom::List(list) | Atom::Vector(list)) => {
+                    list.first().cloned().unwrap_or(Atom::Nil)
+                }
+                _ => Atom::Nil,
+            })
+        }),
+    ));
+    lib.push((
+        "rest",
+        func(|atoms| {
+            Ok(match atoms.first() {
+                Some(Atom::List(list) | Atom::Vector(list)) => {
+                    Atom::List(list.iter().skip(1).cloned().collect())
+                }
+                _ => Atom::List(Rc::from([])),
+            })
+        }),
+    ));
+    lib.push((
+        "nth",
+        func(|atoms| {
+            let mut atoms = atoms.iter();
+
+            let Some(Atom::List(list) | Atom::Vector(list)) = atoms.next() else {
+                return Err("nth needs a list or vector for its first argument".to_string());
+            };
+
+            let Some(Atom::Int(index)) = atoms.next() else {
+                return Err("nth needs an int for its second argument".to_string());
+            };
+
+            list.get(usize::try_from(*index).map_err(|_| "nth index must be non-negative")?)
+                .cloned()
+                .ok_or_else(|| "nth index was not within bounds".to_string())
+        }),
+    ));
+    lib.push((
+        "macro?",
+        func(|atoms| {
+            Ok(Atom::Bool(matches!(
+                atoms.first(),
+                Some(Atom::Lambda { is_macro: true, .. })
+            )))
         }),
     ));
 
