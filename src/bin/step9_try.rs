@@ -20,6 +20,22 @@ enum Step {
     Thunk(Atom, EnvRef),
 }
 
+fn call_function(func: &Atom, args: &[Atom]) -> Result<Atom, String> {
+    match func {
+        Atom::Function(f) => f(args),
+        Atom::Lambda {
+            params,
+            body,
+            env,
+            is_macro: _,
+        } => trampoline(eval_step(
+            (**body).clone(),
+            &Env::new_with_binds(Some(Rc::clone(env)), params, args),
+        )),
+        _ => Err("expected a function".to_string()),
+    }
+}
+
 fn trampoline(mut step: Result<Step, String>) -> Result<Atom, String> {
     loop {
         match step? {
@@ -395,20 +411,7 @@ fn main() {
             let mut args = vec![inner.borrow().clone()];
             args.extend(atoms.cloned());
 
-            let new = match swapper {
-                Atom::Function(f) => f(&args)?,
-                Atom::Lambda {
-                    params,
-                    body,
-                    env,
-                    is_macro: _,
-                } => trampoline(eval_step(
-                    *body,
-                    &Env::new_with_binds(Some(Rc::clone(&env)), &params, &args),
-                ))?,
-                _ => return Err("swap! second argument must be a function".to_string()),
-            };
-
+            let new = call_function(&swapper, &args)?;
             *inner.borrow_mut() = new.clone();
             Ok(new)
         })),
@@ -420,6 +423,41 @@ fn main() {
             let message = print_str(&value, false);
             THROWN.with(|t| *t.borrow_mut() = Some(value));
             Err(message)
+        })),
+    );
+    repl_env.borrow_mut().set(
+        "apply",
+        Atom::Function(Rc::new(|atoms| -> Result<Atom, String> {
+            let [func, middle @ .., last] = atoms else {
+                return Err("apply needs a function and a list of arguments".to_string());
+            };
+
+            let (Atom::List(tail) | Atom::Vector(tail)) = last else {
+                return Err("apply's last argument must be a list or vector".to_string());
+            };
+
+            let mut args = middle.to_vec();
+            args.extend(tail.iter().cloned());
+            call_function(func, &args)
+        })),
+    );
+    repl_env.borrow_mut().set(
+        "map",
+        Atom::Function(Rc::new(|atoms| -> Result<Atom, String> {
+            let [func, seq] = atoms else {
+                return Err("map needs a function and a list".to_string());
+            };
+
+            let (Atom::List(items) | Atom::Vector(items)) = seq else {
+                return Err("map's second argument must be a list or vector".to_string());
+            };
+
+            let results = items
+                .iter()
+                .map(|item| call_function(func, std::slice::from_ref(item)))
+                .collect::<Result<Vec<Atom>, String>>()?;
+
+            Ok(Atom::List(Rc::from(results)))
         })),
     );
 
