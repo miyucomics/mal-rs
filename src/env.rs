@@ -44,19 +44,14 @@ impl Env {
         let mut current = Rc::clone(env);
 
         loop {
-            let borrowed = current.borrow();
-            if let Some(atom) = borrowed.data.get(key) {
-                return Some(atom.clone());
-            }
-
-            match &borrowed.outer {
-                Some(outer) => {
-                    let next = Rc::clone(outer);
-                    drop(borrowed);
-                    current = next;
+            let next = {
+                let borrowed = current.borrow();
+                if let Some(atom) = borrowed.data.get(key) {
+                    return Some(atom.clone());
                 }
-                None => return None,
-            }
+                Rc::clone(borrowed.outer.as_ref()?)
+            };
+            current = next;
         }
     }
 

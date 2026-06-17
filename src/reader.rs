@@ -7,7 +7,7 @@ use std::{
     rc::Rc,
 };
 
-use crate::types::Atom;
+use crate::types::{Atom, MapKey};
 
 struct Reader {
     tokens: Vec<String>,
@@ -234,21 +234,21 @@ fn read_atom(reader: &mut Reader) -> Result<Atom, ReadError> {
     }
 }
 
-fn read_map_key(reader: &mut Reader) -> Result<String, ReadError> {
+fn read_map_key(reader: &mut Reader) -> Result<MapKey, ReadError> {
     let token = reader.next().ok_or(ReadError::UnexpectedEof)?;
     match token {
         token if token.starts_with('"') && token.ends_with('"') => {
-            Ok(token[1..token.len() - 1].to_string())
+            Ok(MapKey::Str(Rc::from(token[1..token.len() - 1].to_string())))
         }
-        token if token.starts_with(':') => Ok(format!("\u{29e}{}", &token[1..])),
+        token if token.starts_with(':') => Ok(MapKey::Keyword(Rc::from(token[1..].to_string()))),
         _ => Err(ReadError::InvalidMapKey(token.to_string())),
     }
 }
 
 #[must_use]
-pub fn unwrap_map_key(s: &str) -> Atom {
-    match s.strip_prefix('\u{29e}') {
-        Some(keyword) => Atom::Keyword(Rc::from(keyword)),
-        None => Atom::Str(Rc::from(s)),
+pub fn unwrap_map_key(key: &MapKey) -> Atom {
+    match key {
+        MapKey::Str(name) => Atom::Str(name.clone()),
+        MapKey::Keyword(name) => Atom::Keyword(name.clone()),
     }
 }

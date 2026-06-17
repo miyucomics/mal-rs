@@ -6,22 +6,23 @@ use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc};
 use crate::{
     env::{Env, EnvRef},
     printer::print_str,
-    reader::read_str,
-    types::Atom,
+    reader::{read_str, unwrap_map_key},
+    types::{Atom, MapKey},
 };
 
 fn func(f: fn(&[Atom]) -> Result<Atom, String>) -> Atom {
     Atom::Function(Rc::new(f))
 }
 
-fn keyword_key(atom: &Atom) -> Result<String, String> {
+fn keyword_key(atom: &Atom) -> Result<MapKey, String> {
     match atom {
-        Atom::Keyword(k) => Ok(k.to_string()),
-        _ => Err("hash-map keys must be keywords".to_string()),
+        Atom::Keyword(key) => Ok(MapKey::Keyword(key.clone())),
+        Atom::Str(key) => Ok(MapKey::Str(key.clone())),
+        _ => Err("hash-map keys must be keywords or strings".to_string()),
     }
 }
 
-fn insert_pairs(map: &mut BTreeMap<String, Atom>, atoms: &[Atom]) -> Result<(), String> {
+fn insert_pairs(map: &mut BTreeMap<MapKey, Atom>, atoms: &[Atom]) -> Result<(), String> {
     if !atoms.len().is_multiple_of(2) {
         return Err("expected an even number of key/value arguments".to_string());
     }
@@ -308,16 +309,16 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
     lib.push((
         "symbol",
         func(|atoms| match atoms.first() {
-            Some(Atom::Str(string)) => Ok(Atom::Symbol(string.clone())),
-            _ => Err("symbol needs a string".to_string()),
+            Some(Atom::Str(name) | Atom::Symbol(name)) => Ok(Atom::Symbol(name.clone())),
+            _ => Err("symbol needs a string or symbol".to_string()),
         }),
     ));
 
     lib.push((
         "keyword",
         func(|atoms| match atoms.first() {
-            Some(Atom::Str(string)) => Ok(Atom::Keyword(string.clone())),
-            _ => Err("keyword needs a string".to_string()),
+            Some(Atom::Str(name) | Atom::Keyword(name)) => Ok(Atom::Keyword(name.clone())),
+            _ => Err("keyword needs a string or keyword".to_string()),
         }),
     ));
 
@@ -377,10 +378,7 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
         "keys",
         func(|atoms| match atoms.first() {
             Some(Atom::Map(map)) => Ok(Atom::List(Rc::from(
-                map.keys()
-                    .cloned()
-                    .map(|x| Atom::Keyword(Rc::from(x)))
-                    .collect::<Vec<Atom>>(),
+                map.keys().map(unwrap_map_key).collect::<Vec<Atom>>(),
             ))),
             _ => Err("keys needs a map".to_string()),
         }),

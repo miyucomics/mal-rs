@@ -6,6 +6,12 @@ use crate::env::EnvRef;
 
 pub type MalFn = Rc<dyn Fn(&[Atom]) -> Result<Atom, String>>;
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MapKey {
+    Str(Rc<str>),
+    Keyword(Rc<str>),
+}
+
 #[derive(Clone)]
 pub enum Atom {
     Nil,
@@ -16,7 +22,7 @@ pub enum Atom {
     Symbol(Rc<str>),
     List(Rc<[Atom]>),
     Vector(Rc<[Atom]>),
-    Map(Rc<BTreeMap<String, Atom>>),
+    Map(Rc<BTreeMap<MapKey, Atom>>),
     Function(MalFn),
     Lambda {
         params: Rc<[Rc<str>]>,
