@@ -1,7 +1,7 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::too_many_lines)]
 
-use std::{cell::RefCell, fs::File, io::Read, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc};
 
 use crate::{
     env::{Env, EnvRef},
@@ -9,6 +9,29 @@ use crate::{
     reader::read_str,
     types::Atom,
 };
+
+fn func(f: fn(&[Atom]) -> Result<Atom, String>) -> Atom {
+    Atom::Function(Rc::new(f))
+}
+
+fn keyword_key(atom: &Atom) -> Result<String, String> {
+    match atom {
+        Atom::Keyword(k) => Ok(k.to_string()),
+        _ => Err("hash-map keys must be keywords".to_string()),
+    }
+}
+
+fn insert_pairs(map: &mut BTreeMap<String, Atom>, atoms: &[Atom]) -> Result<(), String> {
+    if !atoms.len().is_multiple_of(2) {
+        return Err("expected an even number of key/value arguments".to_string());
+    }
+
+    for pair in atoms.as_chunks::<2>().0 {
+        map.insert(keyword_key(&pair[0])?, pair[1].clone());
+    }
+
+    Ok(())
+}
 
 macro_rules! two_int_op {
     ($op:literal, $f:expr) => {
@@ -19,14 +42,10 @@ macro_rules! two_int_op {
     };
 }
 
-macro_rules! is_type_op {
+macro_rules! type_match_op {
     ($($ps:pat),*) => {
         |atoms: &[Atom]| Ok(Atom::Bool(atoms.first().is_some_and(|a| matches!(a, $($ps)|*))))
     };
-}
-
-fn func(f: fn(&[Atom]) -> Result<Atom, String>) -> Atom {
-    Atom::Function(Rc::new(f))
 }
 
 fn standard_library() -> Vec<(&'static str, Atom)> {
@@ -46,7 +65,6 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
     ));
 
     lib.push(("list", func(|atoms| Ok(Atom::List(Rc::from(atoms))))));
-    lib.push(("list?", func(is_type_op!(Atom::List(_)))));
     lib.push((
         "empty?",
         func(|atoms| match atoms.first().ok_or("empty? needs a list")? {
@@ -161,7 +179,6 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
             Ok(Atom::Atom(Rc::new(RefCell::new(captured.clone()))))
         }),
     ));
-    lib.push(("atom?", func(is_type_op!(Atom::Atom(_)))));
     lib.push((
         "deref",
         func(|atoms| {
@@ -265,13 +282,117 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
                 .ok_or_else(|| "nth index was not within bounds".to_string())
         }),
     ));
+
+    lib.push(("atom?", func(type_match_op!(Atom::Atom(_)))));
+    lib.push(("nil?", func(type_match_op!(Atom::Nil))));
+    lib.push(("true?", func(type_match_op!(Atom::Bool(true)))));
+    lib.push(("false?", func(type_match_op!(Atom::Bool(false)))));
+    lib.push(("symbol?", func(type_match_op!(Atom::Symbol(_)))));
+    lib.push(("keyword?", func(type_match_op!(Atom::Keyword(_)))));
+    lib.push(("list?", func(type_match_op!(Atom::List(_)))));
+    lib.push(("vector?", func(type_match_op!(Atom::Vector(_)))));
+    lib.push(("map?", func(type_match_op!(Atom::Map(_)))));
+
     lib.push((
         "macro?",
+        func(type_match_op!(Atom::Lambda { is_macro: true, .. })),
+    ));
+
+    lib.push((
+        "sequential?",
+        func(type_match_op!(Atom::List(_) | Atom::Vector(_))),
+    ));
+
+    lib.push(("vector", func(|atoms| Ok(Atom::Vector(Rc::from(atoms))))));
+
+    lib.push((
+        "symbol",
+        func(|atoms| match atoms.first() {
+            Some(Atom::Str(string)) => Ok(Atom::Symbol(string.clone())),
+            _ => Err("symbol needs a string".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "keyword",
+        func(|atoms| match atoms.first() {
+            Some(Atom::Str(string)) => Ok(Atom::Keyword(string.clone())),
+            _ => Err("keyword needs a string".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "hash-map",
         func(|atoms| {
-            Ok(Atom::Bool(matches!(
-                atoms.first(),
-                Some(Atom::Lambda { is_macro: true, .. })
-            )))
+            let mut map = BTreeMap::new();
+            insert_pairs(&mut map, atoms)?;
+            Ok(Atom::Map(Rc::new(map)))
+        }),
+    ));
+
+    lib.push((
+        "assoc",
+        func(|atoms| match atoms.split_first() {
+            Some((Atom::Map(map), rest)) => {
+                let mut new_map = (**map).clone();
+                insert_pairs(&mut new_map, rest)?;
+                Ok(Atom::Map(Rc::new(new_map)))
+            }
+            _ => Err("assoc needs a map as its first argument".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "dissoc",
+        func(|atoms| match atoms.split_first() {
+            Some((Atom::Map(map), keys)) => {
+                let mut new_map = (**map).clone();
+                for key in keys {
+                    new_map.remove(&keyword_key(key)?);
+                }
+                Ok(Atom::Map(Rc::new(new_map)))
+            }
+            _ => Err("dissoc needs a map as its first argument".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "get",
+        func(|atoms| match atoms {
+            [Atom::Nil, _] => Ok(Atom::Nil),
+            [Atom::Map(map), key] => Ok(map.get(&keyword_key(key)?).cloned().unwrap_or(Atom::Nil)),
+            _ => Err("get needs a map and a key".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "contains?",
+        func(|atoms| match atoms {
+            [Atom::Map(map), key] => Ok(Atom::Bool(map.contains_key(&keyword_key(key)?))),
+            _ => Err("contains? needs a map and a key".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "keys",
+        func(|atoms| match atoms.first() {
+            Some(Atom::Map(map)) => Ok(Atom::List(Rc::from(
+                map.keys()
+                    .cloned()
+                    .map(|x| Atom::Keyword(Rc::from(x)))
+                    .collect::<Vec<Atom>>(),
+            ))),
+            _ => Err("keys needs a map".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "vals",
+        func(|atoms| match atoms.first() {
+            Some(Atom::Map(map)) => Ok(Atom::List(Rc::from(
+                map.values().cloned().collect::<Vec<Atom>>(),
+            ))),
+            _ => Err("vals needs a map".to_string()),
         }),
     ));
 
