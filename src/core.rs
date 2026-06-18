@@ -7,6 +7,7 @@ use crate::{
     env::{Env, EnvRef},
     printer::print_str,
     reader::{read_str, unwrap_map_key},
+    readline,
     types::{Atom, MapKey},
 };
 
@@ -391,6 +392,20 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
                 map.values().cloned().collect::<Vec<Atom>>(),
             ))),
             _ => Err("vals needs a map".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "readline",
+        func(|atoms| {
+            let [Atom::Str(prompt)] = atoms else {
+                return Err("readline: expected a single string argument".to_string());
+            };
+
+            Ok(match readline::readline(prompt) {
+                Some(line) => Atom::Str(Rc::from(line)),
+                None => Atom::Nil,
+            })
         }),
     ));
 

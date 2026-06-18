@@ -26,11 +26,10 @@ impl Drop for Wrapper {
 pub fn readline(prompt: &str) -> Option<String> {
     EDITOR.with_borrow_mut(|wrapper| match wrapper.editor.readline(prompt) {
         Ok(line) => {
-            let line = line.trim();
-            if !line.is_empty() {
-                let _ = wrapper.editor.add_history_entry(line);
+            if !line.trim().is_empty() {
+                let _ = wrapper.editor.add_history_entry(line.as_str());
             }
-            Some(line.to_string())
+            Some(line)
         }
         Err(_) => None,
     })
