@@ -1,7 +1,9 @@
 #![warn(clippy::pedantic)]
 #![allow(clippy::too_many_lines)]
 
-use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc};
+use std::{
+    cell::RefCell, collections::BTreeMap, fs::File, io::Read, rc::Rc, sync::OnceLock, time::Instant,
+};
 
 use crate::{
     env::{Env, EnvRef},
@@ -10,6 +12,8 @@ use crate::{
     readline,
     types::{Atom, MapKey},
 };
+
+static START: OnceLock<Instant> = OnceLock::new();
 
 fn func(f: fn(&[Atom]) -> Result<Atom, String>) -> Atom {
     Atom::Function(Rc::new(f))
@@ -51,6 +55,8 @@ macro_rules! type_match_op {
 }
 
 fn standard_library() -> Vec<(&'static str, Atom)> {
+    START.get_or_init(Instant::now);
+
     let mut lib = Vec::new();
     lib.push(("+", two_int_op!("+", |a, b| Atom::Int(a + b))));
     lib.push(("-", two_int_op!("-", |a, b| Atom::Int(a - b))));
@@ -291,9 +297,21 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
     lib.push(("false?", func(type_match_op!(Atom::Bool(false)))));
     lib.push(("symbol?", func(type_match_op!(Atom::Symbol(_)))));
     lib.push(("keyword?", func(type_match_op!(Atom::Keyword(_)))));
+    lib.push(("string?", func(type_match_op!(Atom::Str(_)))));
+    lib.push(("number?", func(type_match_op!(Atom::Int(_)))));
     lib.push(("list?", func(type_match_op!(Atom::List(_)))));
     lib.push(("vector?", func(type_match_op!(Atom::Vector(_)))));
     lib.push(("map?", func(type_match_op!(Atom::Map(_)))));
+
+    lib.push((
+        "fn?",
+        func(type_match_op!(
+            Atom::Lambda {
+                is_macro: false,
+                ..
+            } | Atom::Function(..)
+        )),
+    ));
 
     lib.push((
         "macro?",
@@ -406,6 +424,63 @@ fn standard_library() -> Vec<(&'static str, Atom)> {
                 Some(line) => Atom::Str(Rc::from(line)),
                 None => Atom::Nil,
             })
+        }),
+    ));
+
+    lib.push((
+        "time-ms",
+        func(
+            |_| match i32::try_from(START.get_or_init(Instant::now).elapsed().as_millis()) {
+                Ok(time) => Ok(Atom::Int(time)),
+                Err(_) => Err("time overflow".to_string()),
+            },
+        ),
+    ));
+
+    lib.push(("meta", func(|_| Err("unimplemented".to_string()))));
+    lib.push(("with-meta", func(|_| Err("unimplemented".to_string()))));
+
+    lib.push((
+        "conj",
+        func(|atoms| match atoms.split_first() {
+            Some((Atom::List(items), new)) => {
+                let mut result: Vec<Atom> = new.iter().rev().cloned().collect();
+                result.extend(items.iter().cloned());
+                Ok(Atom::List(Rc::from(result)))
+            }
+            Some((Atom::Vector(items), new)) => {
+                let mut result = items.to_vec();
+                result.extend(new.iter().cloned());
+                Ok(Atom::Vector(Rc::from(result)))
+            }
+            _ => Err("conj needs a list or vector as its first argument".to_string()),
+        }),
+    ));
+
+    lib.push((
+        "seq",
+        func(|atoms| match atoms.first() {
+            Some(Atom::Nil) => Ok(Atom::Nil),
+            Some(Atom::Vector(contents) | Atom::List(contents)) => {
+                if contents.is_empty() {
+                    Ok(Atom::Nil)
+                } else {
+                    Ok(Atom::List(Rc::clone(contents)))
+                }
+            }
+            Some(Atom::Str(string)) => {
+                if string.is_empty() {
+                    Ok(Atom::Nil)
+                } else {
+                    Ok(Atom::List(Rc::from(
+                        string
+                            .chars()
+                            .map(|x| Atom::Str(Rc::from(String::from(x))))
+                            .collect::<Vec<Atom>>(),
+                    )))
+                }
+            }
+            _ => Err("seq expects either a list, a vector, a string, or nil".to_string()),
         }),
     ));
 
